@@ -246,11 +246,11 @@ const defaults = {
   sidebarWidth: 240,
   // Whether the seasonal events (events/events.js) run on the builds that shipped them (the admin panel's switch).
   seasonalEvents: true,
-  // V-Bucks for Battle Royale matches (Core-Backend #100, #124, services/fortnite/battleroyale.js): off unless turned on,
-  // then battleRoyaleRewards' amounts for each of solo, duos, squads and 50v50 (rewardModes): perKill for each kill, perWin
-  // for a win (place 1) and placements, [{top, vbucks}], of which a place gets the best one it is within, not their
-  // sum. Nothing by default.
-  battleRoyaleVbucks: false,
+  // V-Bucks for Battle Royale matches (Core-Backend #100, #124, services/fortnite/battleroyale.js): battleRoyaleRewards'
+  // amounts for each mode in rewardModes: perKill for each kill, perWin for a win (place 1) and placements,
+  // [{top, vbucks}], of which a place gets the best one it is within, not their sum. RiftWing ships it on, with
+  // Arena paying 50 a kill and 200 a win (defaultRewards) and the other modes at nothing until the panel sets them.
+  battleRoyaleVbucks: true,
   battleRoyaleRewards: null,
   // The Store tab's V-Bucks packs (Core-Backend #223, store/currency.js): a simulated real-money purchase that gives the
   // pack's V-Bucks for free. On by default: the issue asked for them, and the admin panel can already give any amount.
@@ -865,10 +865,15 @@ function rewardAmount(value) {
 // The Battle Royale modes that pay V-Bucks, by their playlist: the stats' main playlists (stats/store.js) and 1.10's
 // 50v50 (events/fiftyfifty.js), whose two teams place 1st and 2nd; no other playlist pays. A placement tier is "top"
 // places 1 to maxPlacementTop, at most maxPlacementTiers of them a mode.
-export const rewardModes = { solo: 2, duos: 10, squads: 9, fiftyFifty: 11 };
+// RiftWing: Arena's ShowdownAlt playlists (Solo 58074, Duos 58075, Squads 58076) pay too, so Arena matches earn
+// V-Bucks like the main modes instead of paying nothing as tournaments do upstream.
+export const rewardModes = { solo: 2, duos: 10, squads: 9, fiftyFifty: 11, arenaSolo: 58074, arenaDuos: 58075, arenaSquads: 58076 };
 export const maxPlacementTop = 100;
 export const maxPlacementTiers = 10;
-const noRewards = () => Object.fromEntries(Object.keys(rewardModes).map((mode) => [mode, { perKill: 0, perWin: 0, placements: [] }]));
+// RiftWing's Arena amounts: 50 V-Bucks a kill and 200 for the win, in every Arena queue; the other modes pay
+// nothing until the admin panel sets their amounts.
+const defaultRewards = () => Object.fromEntries(Object.keys(rewardModes).map((mode) => [mode,
+  mode.startsWith("arena") ? { perKill: 50, perWin: 200, placements: [] } : { perKill: 0, perWin: 0, placements: [] }]));
 
 // A mode's placement tiers: whole places and amounts, one tier a place (the last given wins), from the best place
 // down, without the ones that pay nothing; undefined when it isn't a list or anything in it is out of range, so a
@@ -887,7 +892,7 @@ function placementTiers(list) {
 
 // battleRoyaleRewards' amounts over current: each mode's perKill, perWin and placements are set when valid and kept
 // otherwise.
-function battleRoyaleRewards(rewards, current = noRewards()) {
+function battleRoyaleRewards(rewards, current = defaultRewards()) {
   const result = JSON.parse(JSON.stringify(current));
   if (!rewards || typeof rewards !== "object" || Array.isArray(rewards)) return result;
   for (const mode of Object.keys(rewardModes)) {
@@ -917,7 +922,7 @@ export function createSettingsStore(dataDir) {
   const settings = {
     ...defaults,
     allowedHostingIps: [...defaults.allowedHostingIps],
-    battleRoyaleRewards: noRewards(),
+    battleRoyaleRewards: defaultRewards(),
     events: JSON.parse(JSON.stringify(defaults.events)),
     battlepass: JSON.parse(JSON.stringify(defaults.battlepass)),
     matchmakingModes: JSON.parse(JSON.stringify(defaults.matchmakingModes)),
@@ -963,7 +968,7 @@ export function createSettingsStore(dataDir) {
       // Before #124 the amounts were #100's, which kept paying only where they were turned on.
       settings.battleRoyaleRewards = loaded.battleRoyaleRewards && typeof loaded.battleRoyaleRewards === "object"
         ? battleRoyaleRewards(loaded.battleRoyaleRewards)
-        : loaded.battleRoyaleVbucks === true ? legacyRewards(loaded, noRewards()) : noRewards();
+        : loaded.battleRoyaleVbucks === true ? legacyRewards(loaded, defaultRewards()) : defaultRewards();
       delete settings.vbucksPerKill;
       delete settings.vbucksPerWin;
       settings.structureLimit = structureLimitValue(loaded.structureLimit) ?? null;

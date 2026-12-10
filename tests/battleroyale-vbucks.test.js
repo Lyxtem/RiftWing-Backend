@@ -21,13 +21,17 @@ const vbucks = (profile) => Object.values(profile.items)
 const balance = async (backend, player) => vbucks((await queryProfile(backend, player)).profileChanges[0].profile);
 
 const none = { perKill: 0, perWin: 0, placements: [] };
-const noRewards = { solo: none, duos: none, squads: none, fiftyFifty: none };
+const arena = { perKill: 50, perWin: 200, placements: [] };
+const defaultRewards = { solo: none, duos: none, squads: none, fiftyFifty: none, arenaSolo: arena, arenaDuos: arena, arenaSquads: arena };
 // The issue's example amounts.
 const example = {
   solo: { perKill: 10, perWin: 100, placements: [{ top: 10, vbucks: 100 }, { top: 25, vbucks: 250 }] },
   duos: { perKill: 20, perWin: 200, placements: [{ top: 5, vbucks: 50 }, { top: 12, vbucks: 120 }] },
   squads: { perKill: 40, perWin: 400, placements: [{ top: 3, vbucks: 30 }, { top: 6, vbucks: 60 }] },
-  fiftyFifty: { perKill: 5, perWin: 500, placements: [] }
+  fiftyFifty: { perKill: 5, perWin: 500, placements: [] },
+  arenaSolo: { perKill: 50, perWin: 200, placements: [] },
+  arenaDuos: { perKill: 50, perWin: 200, placements: [] },
+  arenaSquads: { perKill: 50, perWin: 200, placements: [] }
 };
 
 // What CoreV2 sends when a team is out or has won, with its match's id.
@@ -57,24 +61,23 @@ async function stompClient(port) {
   };
 }
 
-test("Battle Royale V-Bucks rewards are off and zero by default: a match's kills and win pay nothing", async () => {
+test("Battle Royale V-Bucks rewards ship on with Arena paying 50 a kill and 200 a win; solo pays nothing by default", async () => {
   const backend = await startBackend();
   try {
     const player = await userLogin(backend.port, "RewardsOff");
     const current = (await settings(backend)).body;
-    assert.deepEqual([current.battleRoyaleVbucks, current.battleRoyaleRewards], [false, noRewards]);
+    assert.deepEqual([current.battleRoyaleVbucks, current.battleRoyaleRewards], [true, defaultRewards]);
     assert.equal("vbucksPerKill" in current, false);
     const before = await balance(backend, player);
     assert.equal((await results(backend, await dedicatedServerToken(backend.port), {
       playlistId: 2, matchId: "match-off", results: [{ accountId: player.accountId, place: 1, kills: 6, secondsAlive: 900 }]
     })).status, 200);
     assert.equal(await balance(backend, player), before);
-    // Turned on with nothing set, still nothing.
-    await settings(backend, { battleRoyaleVbucks: true });
+    // Arena Solo (Playlist_ShowdownAlt_Solo, 58074) pays its default 50 a kill and 200 for the win.
     await results(backend, await dedicatedServerToken(backend.port), {
-      playlistId: 2, matchId: "match-zero", results: [{ accountId: player.accountId, place: 1, kills: 6, secondsAlive: 900 }]
+      playlistId: 58074, matchId: "match-arena", results: [{ accountId: player.accountId, place: 1, kills: 6, secondsAlive: 900 }]
     });
-    assert.equal(await balance(backend, player), before);
+    assert.equal(await balance(backend, player), before + 500);
   } finally {
     backend.close();
   }
@@ -223,7 +226,7 @@ test("config.json can turn the rewards on and set their amounts, #100's one amou
     const player = await userLogin(backend.port, "RewardsConfig");
     const current = (await settings(backend)).body;
     assert.equal(current.battleRoyaleVbucks, true);
-    for (const mode of ["solo", "duos", "squads", "fiftyFifty"]) assert.deepEqual(current.battleRoyaleRewards[mode], { perKill: 25, perWin: 1000, placements: [] });
+    for (const mode of ["solo", "duos", "squads", "fiftyFifty", "arenaSolo", "arenaDuos", "arenaSquads"]) assert.deepEqual(current.battleRoyaleRewards[mode], { perKill: 25, perWin: 1000, placements: [] });
     const before = await balance(backend, player);
     await results(backend, await dedicatedServerToken(backend.port), { playlistId: 9, matchId: "squads-1", results: [{ accountId: player.accountId, place: 1, kills: 2, secondsAlive: 600 }] });
     assert.equal(await balance(backend, player), before + 1050);
@@ -243,7 +246,9 @@ test("a settings.json from before per-mode rewards keeps #100's amounts where th
     try {
       const current = (await settings(backend)).body;
       assert.equal(current.battleRoyaleVbucks, on);
-      assert.deepEqual(current.battleRoyaleRewards, { solo: expected, duos: expected, squads: expected, fiftyFifty: expected });
+      assert.deepEqual(current.battleRoyaleRewards, on
+        ? { solo: expected, duos: expected, squads: expected, fiftyFifty: expected, arenaSolo: expected, arenaDuos: expected, arenaSquads: expected }
+        : defaultRewards);
       assert.equal("vbucksPerKill" in current, false);
     } finally {
       backend.close();
