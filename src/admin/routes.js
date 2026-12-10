@@ -886,6 +886,66 @@ export function adminRoutes(context) {
     return { granted };
   }));
 
+  // RiftWing: "Give everything Save the World" — one click maxes the account out in Save the World, reusing the
+  // pieces above: commander level at its cap (the /level route's logic), the highest founder's edition
+  // (setFoundersEdition), every hero, schematic (weapons and traps), survivor, lead survivor, defender and skill
+  // tree node the catalog knows that the account lacks, the Save the World balances topped up, and every storm
+  // shield created at its highest level (the /storm-shield route's logic). Idempotent: held items are skipped,
+  // levels only rise, and balances are set, not added, so a second click grants nothing new. Answers with a
+  // summary of what this click gave.
+  const stwMaxBalance = 1_000_000;
+  router.post("/admin/api/accounts/:accountId/stw/max-out", change(({ session, account }) => {
+    const tracker = session.profile("profile0");
+    const summary = { level: maxLevel(), foundersEdition: null, items: {}, balances: {}, stormShields: 0 };
+
+    tracker.setStat("level", maxLevel());
+    tracker.setStat("xp", 0);
+    levelRest(session, maxLevel());
+
+    const topEdition = foundersEditions.at(-1);
+    const founders = setFoundersEdition(session, topEdition.edition);
+    summary.foundersEdition = founders.error ? foundersEditionOf(tracker.profile) : topEdition.edition;
+
+    const held = new Set(Object.values(tracker.profile.items).map((item) => item.templateId.toLowerCase()));
+    for (const category of ["heroes", "schematics", "survivors", "leads", "defenders", "skilltree"]) {
+      let granted = 0;
+      let alreadyHeld = 0;
+      for (const entry of searchCatalog("", category, Infinity)) {
+        if (held.has(entry.templateId.toLowerCase())) { alreadyHeld++; continue; }
+        const known = knownTemplate(entry.templateId);
+        if (!known) continue;
+        // Skill tree nodes with levels take their whole ladder in one grant (grantItem caps it); the rest are one each.
+        const given = inBuild(known.build, () => grantItem(session, known.templateId, category === "skilltree" ? 99 : 1));
+        if (given.length) { granted++; held.add(entry.templateId.toLowerCase()); }
+      }
+      summary.items[category] = { granted, alreadyHeld };
+    }
+
+    for (const currency of currencies) {
+      if (currency.key === "vbucks") continue;
+      for (const [itemId, item] of Object.entries(tracker.profile.items)) {
+        if (currency.templates.some((templateId) => templateId.toLowerCase() === item.templateId.toLowerCase())) tracker.removeItem(itemId);
+      }
+      grantItem(session, currency.setAs ?? currency.templates[0], stwMaxBalance);
+      summary.balances[currency.key] = stwMaxBalance;
+    }
+
+    const shieldTracker = session.profile(storedCloudSaveProfile((profileId) => session.hasProfile(profileId), (profileId) => session.profile(profileId).profile));
+    for (const templateId of stormShields) {
+      const info = getItem(templateId);
+      if (info?.class !== "FortOutpostItemDefinition") continue;
+      createOutpost(session, account.id, info.templateId, shieldTracker);
+      const itemId = findItem(shieldTracker.profile, info.templateId);
+      const top = info.maxLevel ?? 10;
+      if (itemId && (shieldTracker.profile.items[itemId].attributes.level ?? 0) < top) {
+        shieldTracker.setItemAttribute(itemId, "level", top);
+        summary.stormShields++;
+      }
+    }
+
+    return { stwMaxOut: summary };
+  }));
+
   // Battle Royale's full locker (Core-Backend #97): every cosmetic and banner of any build that the account lacks, and
   // taking back what that gave. Answers with how many were given or taken. What only Core's bookkeeping noted (which
   // items the panel gave) is saved even when no item changed.
